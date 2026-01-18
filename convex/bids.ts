@@ -1,6 +1,6 @@
-import { mutation } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { internalMutation, api } from "../_generated/api";
+import { internal } from "./_generated/api";
 
 export const placeBid = mutation({
   args: {
@@ -55,7 +55,7 @@ export const placeBid = mutation({
       // Notify previous highest bidder
       const previousHighestBidder = await ctx.db.get(currentHighestBid.userId);
       if (previousHighestBidder) {
-        await ctx.db.internal.runMutation(api.notifications.sendNotification, {
+        await ctx.scheduler.runAfter(0, internal.notifications.sendNotification, {
           userId: previousHighestBidder._id,
           type: "outbid",
           stockId: stock._id,

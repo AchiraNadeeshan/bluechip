@@ -1,4 +1,3 @@
-import { Infer } from "convex/values";
-import { api } from "./_generated/api";
+import { Doc } from "./_generated/dataModel";
 
-export type Stock = Infer<typeof api.stocks.list.returns>[number];
+export type Stock = Doc<"stocks">;

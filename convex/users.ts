@@ -46,6 +46,8 @@ export const createUser = mutation({
       authProvider: identity.issuer.replace("https://", "").replace(".com", ""),
       isAdmin: false,
       portfolioBalance: 100000, // Starting balance
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
     });
 
     return newUserId;
@@ -204,17 +206,17 @@ export const deleteUser = mutation({
       throw new Error("User not found");
     }
 
-    // Delete associated bids
+    // Delete associated bids - use by_userId_timestamp index
     const userBids = await ctx.db
       .query("bids")
-      .withIndex("by_userId_stockId", (q) => q.eq("userId", user._id))
+      .withIndex("by_userId_timestamp", (q) => q.eq("userId", user._id))
       .collect();
     await Promise.all(userBids.map((bid) => ctx.db.delete(bid._id)));
 
-    // Delete associated subscriptions
+    // Delete associated subscriptions - use by_userId index
     const userSubscriptions = await ctx.db
       .query("subscriptions")
-      .withIndex("by_userId_stockId", (q) => q.eq("userId", user._id))
+      .withIndex("by_userId", (q) => q.eq("userId", user._id))
       .collect();
     await Promise.all(userSubscriptions.map((sub) => ctx.db.delete(sub._id)));
 

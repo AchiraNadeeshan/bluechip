@@ -1,6 +1,5 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { Id } from "./_generated/dataModel";
 
 export const listByUser = query({
   args: {},
@@ -19,9 +18,10 @@ export const listByUser = query({
       return [];
     }
 
+    // Use the by_userId index for better performance
     const subscriptions = await ctx.db
       .query("subscriptions")
-      .withIndex("by_userId_stockId", (q) => q.eq("userId", user._id))
+      .withIndex("by_userId", (q) => q.eq("userId", user._id))
       .collect();
 
     return await Promise.all(

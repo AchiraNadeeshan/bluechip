@@ -65,7 +65,11 @@ export default defineSchema({
     userId: v.id("users"),
     stockId: v.id("stocks"),
     isActive: v.boolean(),
-  }).index("by_userId_stockId", ["userId", "stockId"]),
+    subscribedAt: v.number(),
+  })
+    .index("by_userId_stockId", ["userId", "stockId"])
+    .index("by_stockId", ["stockId"])
+    .index("by_userId", ["userId"]),
 
   notifications: defineTable({
     userId: v.id("users"),
@@ -78,7 +82,9 @@ export default defineSchema({
     stockId: v.id("stocks"),
     message: v.string(),
     isRead: v.boolean(),
+    createdAt: v.number(),
   })
     .index("by_userId", ["userId"])
-    .index("by_userId_isRead", ["userId", "isRead"]),
+    .index("by_userId_isRead", ["userId", "isRead"])
+    .index("by_stockId", ["stockId"]), // Add this line
 });

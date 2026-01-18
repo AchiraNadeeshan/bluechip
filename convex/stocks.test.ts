@@ -1,41 +1,27 @@
 import { test, expect } from "vitest";
-import { type API } from "./_generated/api";
-import { MockConvexClient } from "convex-test";
-import { GenericId } from "convex/values";
-import { UserIdentity } from "convex/server";
-import { Id } from "./_generated/dataModel";
-
-const mockConvex = MockConvexClient();
-
-const adminIdentity: UserIdentity = {
-  tokenIdentifier: "test|admin",
-  email: "admin@example.com",
-  issuer: "test",
-  _tokenIdentifier: "test",
-  _email: "admin@example.com",
-};
-
-const nonAdminIdentity: UserIdentity = {
-  tokenIdentifier: "test|user",
-  email: "user@example.com",
-  issuer: "test",
-  _tokenIdentifier: "test",
-  _email: "user@example.com",
-};
-
-const mockAdminUserId = "adminUser" as Id<"users">;
-const mockNonAdminUserId = "nonAdminUser" as Id<"users">;
-const mockStockId = "stock1" as Id<"stocks">;
-const mockBidId = "bid1" as Id<"bids">;
+import { convexTest } from "convex-test";
+import { api } from "./_generated/api";
+import schema from "./schema";
+import { Doc } from "./_generated/dataModel";
 
 test("add stock - as admin", async () => {
-  const t = mockConvex.with.mutation("stocks:add");
-  t.context.auth.getUserIdentity.returns(adminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockAdminUserId, email: "admin@example.com", isAdmin: true });
+  const t = convexTest(schema);
+  
+  // Create an admin user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "admin@example.com",
+      displayName: "admin",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: true,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
+  });
 
-  const stockId = await t("stocks:add", {
+  // Add a stock as admin
+  const stockId = await t.mutation(api.stocks.add, {
     symbol: "TSLA",
     companyName: "Tesla Inc.",
     currentPrice: 100,
@@ -44,18 +30,37 @@ test("add stock - as admin", async () => {
     minBidIncrement: 1,
     totalVolume: 0,
   });
+
   expect(stockId).toBeDefined();
+  
+  // Verify the stock was created
+  const stock = await t.run(async (ctx) => {
+    return await ctx.db.get(stockId) as Doc<"stocks"> | null;
+  });
+  
+  expect(stock?.symbol).toBe("TSLA");
+  expect(stock?.auctionStatus).toBe("scheduled");
 });
 
 test("add stock - as non-admin", async () => {
-  const t = mockConvex.with.mutation("stocks:add");
-  t.context.auth.getUserIdentity.returns(nonAdminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockNonAdminUserId, email: "user@example.com", isAdmin: false });
+  const t = convexTest(schema);
+  
+  // Create a non-admin user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user@example.com",
+      displayName: "user",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
+  });
 
+  // Try to add a stock as non-admin
   await expect(
-    t("stocks:add", {
+    t.mutation(api.stocks.add, {
       symbol: "TSLA",
       companyName: "Tesla Inc.",
       currentPrice: 100,
@@ -68,107 +73,234 @@ test("add stock - as non-admin", async () => {
 });
 
 test("edit stock - as admin, no bids, change price", async () => {
-  const t = mockConvex.with.mutation("stocks:edit");
-  t.context.auth.getUserIdentity.returns(adminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockAdminUserId, email: "admin@example.com", isAdmin: true });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        openingPrice: 100,
-        auctionStatus: "scheduled",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  // Create an admin user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "admin@example.com",
+      displayName: "admin",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: true,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns(null); // No bids
 
-  await t("stocks:edit", {
-    id: mockStockId,
+  // Create a stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TSLA",
+      companyName: "Tesla Inc.",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 3600000,
+      auctionStatus: "scheduled",
+      minBidIncrement: 1,
+      totalVolume: 0,
+    });
+  });
+
+  // Edit the stock price (no bids exist)
+  await t.mutation(api.stocks.edit, {
+    id: stockId,
     updates: { currentPrice: 110, openingPrice: 105 },
   });
-  // Expect no error to be thrown
+
+  // Verify the stock was updated
+  const updatedStock = await t.run(async (ctx) => {
+    return await ctx.db.get(stockId) as Doc<"stocks"> | null;
+  });
+
+  expect(updatedStock?.currentPrice).toBe(110);
+  expect(updatedStock?.openingPrice).toBe(105);
 });
 
 test("edit stock - as admin, with bids, cannot change price", async () => {
-  const t = mockConvex.with.mutation("stocks:edit");
-  t.context.auth.getUserIdentity.returns(adminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockAdminUserId, email: "admin@example.com", isAdmin: true });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        openingPrice: 100,
-        auctionStatus: "active",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  // Create an admin user
+  const userId = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "admin@example.com",
+      displayName: "admin",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: true,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns({
-    _id: mockBidId,
-    stockId: mockStockId,
-    bidAmount: 105,
-    timestamp: Date.now() - 1000,
-  }); // Bids exist
 
+  // Create a stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TSLA",
+      companyName: "Tesla Inc.",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 3600000,
+      auctionStatus: "active",
+      minBidIncrement: 1,
+      totalVolume: 0,
+    });
+  });
+
+  // Create a bid
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("bids", {
+      stockId,
+      userId,
+      displayName: "admin",
+      bidAmount: 105,
+      timestamp: Date.now() - 1000,
+      status: "active",
+      isHighestBid: true,
+    });
+  });
+
+  // Try to edit the stock price (bids exist)
   await expect(
-    t("stocks:edit", { id: mockStockId, updates: { currentPrice: 110 } })
+    t.mutation(api.stocks.edit, {
+      id: stockId,
+      updates: { currentPrice: 110 },
+    })
   ).rejects.toThrow(
     "Cannot edit currentPrice or openingPrice when bids already exist for this stock."
   );
 });
 
 test("edit stock - as admin, with bids, can change other fields", async () => {
-  const t = mockConvex.with.mutation("stocks:edit");
-  t.context.auth.getUserIdentity.returns(adminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockAdminUserId, email: "admin@example.com", isAdmin: true });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        openingPrice: 100,
-        auctionStatus: "active",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  // Create an admin user
+  const userId = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "admin@example.com",
+      displayName: "admin",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: true,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns({
-    _id: mockBidId,
-    stockId: mockStockId,
-    bidAmount: 105,
-    timestamp: Date.now() - 1000,
-  }); // Bids exist
 
-  await t("stocks:edit", { id: mockStockId, updates: { companyName: "New Name" } });
-  // Expect no error to be thrown
+  // Create a stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TSLA",
+      companyName: "Tesla Inc.",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 3600000,
+      auctionStatus: "active",
+      minBidIncrement: 1,
+      totalVolume: 0,
+    });
+  });
+
+  // Create a bid
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("bids", {
+      stockId,
+      userId,
+      displayName: "admin",
+      bidAmount: 105,
+      timestamp: Date.now() - 1000,
+      status: "active",
+      isHighestBid: true,
+    });
+  });
+
+  // Edit other fields (should succeed)
+  await t.mutation(api.stocks.edit, {
+    id: stockId,
+    updates: { companyName: "New Name" },
+  });
+
+  // Verify the stock was updated
+  const updatedStock = await t.run(async (ctx) => {
+    return await ctx.db.get(stockId) as Doc<"stocks"> | null;
+  });
+
+  expect(updatedStock?.companyName).toBe("New Name");
 });
 
 test("remove stock - as admin", async () => {
-  const t = mockConvex.with.mutation("stocks:remove");
-  t.context.auth.getUserIdentity.returns(adminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockAdminUserId, email: "admin@example.com", isAdmin: true });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([]); // No bids
+  const t = convexTest(schema);
+  
+  // Create an admin user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "admin@example.com",
+      displayName: "admin",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: true,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
+  });
 
-  await t("stocks:remove", { id: mockStockId });
-  // Expect no error to be thrown
+  // Create a stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TSLA",
+      companyName: "Tesla Inc.",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 3600000,
+      auctionStatus: "scheduled",
+      minBidIncrement: 1,
+      totalVolume: 0,
+    });
+  });
+
+  // Remove the stock
+  await t.mutation(api.stocks.remove, { id: stockId });
+
+  // Verify the stock was deleted
+  const deletedStock = await t.run(async (ctx) => {
+    return await ctx.db.get(stockId);
+  });
+
+  expect(deletedStock).toBeNull();
 });
 
 test("remove stock - as non-admin", async () => {
-  const t = mockConvex.with.mutation("stocks:remove");
-  t.context.auth.getUserIdentity.returns(nonAdminIdentity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockNonAdminUserId, email: "user@example.com", isAdmin: false });
+  const t = convexTest(schema);
+  
+  // Create a non-admin user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user@example.com",
+      displayName: "user",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
+  });
 
-  await expect(t("stocks:remove", { id: mockStockId })).rejects.toThrow(
-    "Unauthorized"
-  );
+  // Create a stock (using admin context would be needed in real scenario)
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TSLA",
+      companyName: "Tesla Inc.",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 3600000,
+      auctionStatus: "scheduled",
+      minBidIncrement: 1,
+      totalVolume: 0,
+    });
+  });
+
+  // Try to remove the stock as non-admin
+  await expect(
+    t.mutation(api.stocks.remove, { id: stockId })
+  ).rejects.toThrow("Unauthorized");
 });

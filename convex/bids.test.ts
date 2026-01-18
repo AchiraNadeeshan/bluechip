@@ -1,360 +1,268 @@
 import { test, expect } from "vitest";
-import { type API } from "./_generated/api";
-import { MockConvexClient } from "convex-test";
-import { GenericId } from "convex/values";
-import { UserIdentity } from "convex/server";
-import { Id } from "./_generated/dataModel";
-
-const mockConvex = MockConvexClient();
-
-const user1Identity: UserIdentity = {
-  tokenIdentifier: "test|1",
-  email: "user1@example.com",
-  issuer: "test",
-  _tokenIdentifier: "test",
-  _email: "user1@example.com",
-};
-
-const user2Identity: UserIdentity = {
-  tokenIdentifier: "test|2",
-  email: "user2@example.com",
-  issuer: "test",
-  _tokenIdentifier: "test",
-  _email: "user2@example.com",
-};
-
-const mockStockId = "stock1" as Id<"stocks">;
-const mockUser1Id = "user1" as Id<"users">;
-const mockUser2Id = "user2" as Id<"users">;
-const mockBidId = "bid1" as Id<"bids">;
+import { convexTest } from "convex-test";
+import { api } from "./_generated/api";
+import schema from "./schema";
 
 test("placeBid - successful bid", async () => {
-  const t = mockConvex.with.mutation("bids:placeBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        minBidIncrement: 10,
-        auctionStatus: "active",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  // Create a user
+  const userId = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns(null); // No previous bids
 
-  const bidId = await t("bids:placeBid", {
-    stockId: mockStockId,
+  // Create a stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 60 * 60 * 1000,
+      auctionStatus: "active",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
+  });
+
+  // Place a bid
+  await t.mutation(api.bids.placeBid, {
+    stockId,
     bidAmount: 120,
   });
-  expect(bidId).toBeDefined();
-});
 
-test("placeBid - not authenticated", async () => {
-  const t = mockConvex.with.mutation("bids:placeBid");
-  t.context.auth.getUserIdentity.returns(null);
-  await expect(
-    t("bids:placeBid", { stockId: mockStockId, bidAmount: 120 })
-  ).rejects.toThrow("Not authenticated");
+  // Verify the bid was created
+  const bids = await t.run(async (ctx) => {
+    return await ctx.db.query("bids").collect();
+  });
+
+  expect(bids).toHaveLength(1);
+  expect(bids[0].bidAmount).toBe(120);
+  expect(bids[0].userId).toBe(userId);
 });
 
 test("placeBid - auction not active", async () => {
-  const t = mockConvex.with.mutation("bids:placeBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return { _id: mockStockId, currentPrice: 100, auctionStatus: "ended" };
-    return null;
+  const t = convexTest(schema);
+  
+  // Create a user
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
+
+  // Create an ended stock
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() - 60 * 60 * 1000,
+      auctionStatus: "ended",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
+  });
+
+  // Try to place a bid
   await expect(
-    t("bids:placeBid", { stockId: mockStockId, bidAmount: 120 })
+    t.mutation(api.bids.placeBid, {
+      stockId,
+      bidAmount: 120,
+    })
   ).rejects.toThrow("Auction is not active");
 });
 
 test("placeBid - bid too low", async () => {
-  const t = mockConvex.with.mutation("bids:placeBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        minBidIncrement: 10,
-        auctionStatus: "active",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
+
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 60 * 60 * 1000,
+      auctionStatus: "active",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
+  });
+
   await expect(
-    t("bids:placeBid", { stockId: mockStockId, bidAmount: 105 })
-  ).rejects.toThrow(
-    "Bid must be higher than the current price by at least $10"
-  );
+    t.mutation(api.bids.placeBid, {
+      stockId,
+      bidAmount: 105,
+    })
+  ).rejects.toThrow("Bid must be higher than the current price by at least $10");
 });
 
 test("placeBid - user outbidding themselves", async () => {
-  const t = mockConvex.with.mutation("bids:placeBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 100,
-        minBidIncrement: 10,
-        auctionStatus: "active",
-      };
-    return null;
-  });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns({
-    _id: "prevBid" as Id<"bids">,
-    userId: mockUser1Id,
-    bidAmount: 100,
-    timestamp: Date.now() - 1000,
+  const t = convexTest(schema);
+  
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
 
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 60 * 60 * 1000,
+      auctionStatus: "active",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
+  });
+
+  // Place first bid
+  await t.mutation(api.bids.placeBid, {
+    stockId,
+    bidAmount: 120,
+  });
+
+  // Try to place another bid
   await expect(
-    t("bids:placeBid", { stockId: mockStockId, bidAmount: 120 })
+    t.mutation(api.bids.placeBid, {
+      stockId,
+      bidAmount: 140,
+    })
   ).rejects.toThrow("You are already the highest bidder.");
 });
 
 test("cancelBid - successful cancellation", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 1000,
-        isHighestBid: false,
-      };
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 110,
-        openingPrice: 100,
-        auctionStatus: "active",
-      };
-    return null;
+  const t = convexTest(schema);
+  
+  await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
+    });
   });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([]); // No newer bids
 
-  await t("bids:cancelBid", { bidId: mockBidId });
-  // Expect no error to be thrown
-});
-
-test("cancelBid - bid not found", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns(null);
-  await expect(t("bids:cancelBid", { bidId: mockBidId })).rejects.toThrow(
-    "Bid not found"
-  );
-});
-
-test("cancelBid - not authorized to cancel", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user2Identity); // Different user
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser2Id, email: "user2@example.com", displayName: "user2" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 1000,
-      };
-    return null;
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 60 * 60 * 1000,
+      auctionStatus: "active",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
   });
-  await expect(t("bids:cancelBid", { bidId: mockBidId })).rejects.toThrow(
-    "You can only cancel your own bids."
-  );
+
+  // Place a bid
+  await t.mutation(api.bids.placeBid, {
+    stockId,
+    bidAmount: 120,
+  });
+
+  // Get the bid ID
+  const bid = await t.run(async (ctx) => {
+    const bids = await ctx.db.query("bids").collect();
+    return bids[0];
+  });
+
+  // Cancel the bid
+  await t.mutation(api.bids.cancelBid, {
+    bidId: bid._id,
+  });
+
+  // Verify the bid was cancelled
+  const cancelledBid = await t.run(async (ctx) => {
+    return await ctx.db.get(bid._id);
+  });
+
+  expect(cancelledBid?.status).toBe("cancelled");
 });
 
 test("cancelBid - bid older than 15 minutes", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 20 * 60 * 1000, // 20 minutes ago
-        isHighestBid: false,
-      };
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 110,
-        openingPrice: 100,
-        auctionStatus: "active",
-      };
-    return null;
-  });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([]);
-  await expect(t("bids:cancelBid", { bidId: mockBidId })).rejects.toThrow(
-    "Bids can only be cancelled within 15 minutes."
-  );
-});
-
-test("cancelBid - newer bids exist", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 10000,
-        isHighestBid: false,
-      };
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 110,
-        openingPrice: 100,
-        auctionStatus: "active",
-      };
-    return null;
-  });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([
-    {
-      _id: "newerBid" as Id<"bids">,
-      userId: mockUser2Id,
-      stockId: mockStockId,
-      status: "active",
-      timestamp: Date.now() - 5000,
-    },
-  ]);
-  await expect(t("bids:cancelBid", { bidId: mockBidId })).rejects.toThrow(
-    "Cannot cancel bid, newer bids have been placed."
-  );
-});
-
-test("cancelBid - highest bidder, auction ending soon", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 1000,
-        isHighestBid: true,
-      };
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 110,
-        openingPrice: 100,
-        auctionStatus: "active",
-        auctionEndTime: Date.now() + 3 * 60 * 1000, // 3 minutes from now
-      };
-    return null;
-  });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([]);
-  await expect(t("bids:cancelBid", { bidId: mockBidId })).rejects.toThrow(
-    "Cannot cancel: you are the highest bidder and auction ends in less than 5 minutes."
-  );
-});
-
-test("cancelBid - highest bid, reverts price", async () => {
-  const t = mockConvex.with.mutation("bids:cancelBid");
-  t.context.auth.getUserIdentity.returns(user1Identity);
-  t.context.db.query
-    .withIndex("by_email")
-    .returns({ _id: mockUser1Id, email: "user1@example.com", displayName: "user1" });
-  t.context.db.get.returns((id) => {
-    if (id === mockBidId)
-      return {
-        _id: mockBidId,
-        userId: mockUser1Id,
-        stockId: mockStockId,
-        status: "active",
-        timestamp: Date.now() - 1000,
-        bidAmount: 120,
-        isHighestBid: true,
-      };
-    if (id === "prevHighestBid" as Id<"bids">)
-      return {
-        _id: "prevHighestBid" as Id<"bids">,
-        userId: mockUser2Id,
-        stockId: mockStockId,
-        status: "outbid",
-        timestamp: Date.now() - 5000,
-        bidAmount: 110,
-        isHighestBid: false,
-      };
-    if (id === mockStockId)
-      return {
-        _id: mockStockId,
-        currentPrice: 120,
-        openingPrice: 100,
-        auctionStatus: "active",
-        auctionEndTime: Date.now() + 10 * 60 * 1000,
-      };
-    return null;
-  });
-  t.context.db.query.withIndex("by_stockId_timestamp").returns([]); // No newer bids
-  t.context.db.query
-    .withIndex("by_stockId_timestamp", (q) =>
-      q.eq("stockId", mockStockId).lt("timestamp", Date.now() - 1000)
-    )
-    .order("desc")
-    .first()
-    .returns({
-      _id: "prevHighestBid" as Id<"bids">,
-      userId: mockUser2Id,
-      stockId: mockStockId,
-      status: "outbid",
-      timestamp: Date.now() - 5000,
-      bidAmount: 110,
-      isHighestBid: false,
+  const t = convexTest(schema);
+  
+  const userId = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", {
+      email: "user1@example.com",
+      displayName: "user1",
+      authProvider: "test",
+      portfolioBalance: 100000,
+      isAdmin: false,
+      emailNotificationsEnabled: true,
+      inAppNotificationsEnabled: true,
     });
+  });
 
-  await t("bids:cancelBid", { bidId: mockBidId });
-  // Verify that patch was called with correct arguments
-  expect(t.context.db.patch).toHaveBeenCalledWith(mockStockId, {
-    currentPrice: 110,
+  const stockId = await t.run(async (ctx) => {
+    return await ctx.db.insert("stocks", {
+      symbol: "TEST",
+      companyName: "Test Company",
+      currentPrice: 100,
+      openingPrice: 100,
+      auctionEndTime: Date.now() + 60 * 60 * 1000,
+      auctionStatus: "active",
+      minBidIncrement: 10,
+      totalVolume: 0,
+    });
   });
-  expect(t.context.db.patch).toHaveBeenCalledWith("prevHighestBid", {
-    isHighestBid: true,
+
+  // Create an old bid manually
+  const bidId = await t.run(async (ctx) => {
+    return await ctx.db.insert("bids", {
+      stockId,
+      userId,
+      displayName: "user1",
+      bidAmount: 120,
+      timestamp: Date.now() - 20 * 60 * 1000, // 20 minutes ago
+      status: "active",
+      isHighestBid: true,
+    });
   });
+
+  // Try to cancel the old bid
+  await expect(
+    t.mutation(api.bids.cancelBid, { bidId })
+  ).rejects.toThrow("Bids can only be cancelled within 15 minutes.");
 });

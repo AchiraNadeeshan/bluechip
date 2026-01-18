@@ -1,5 +1,6 @@
-import { query } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 
 export const get = query({
   args: { id: v.id("stocks") },
@@ -134,14 +135,14 @@ export const remove = mutation({
     // Delete associated subscriptions
     const subscriptions = await ctx.db
       .query("subscriptions")
-      .withIndex("by_userId_stockId", (q) => q.eq("stockId", id))
+      .withIndex("by_stockId", (q) => q.eq("stockId", id))
       .collect();
     await Promise.all(subscriptions.map((sub) => ctx.db.delete(sub._id)));
 
     // Delete associated notifications
     const notifications = await ctx.db
       .query("notifications")
-      .withIndex("by_userId", (q) => q.eq("stockId", id)) // Assuming stockId is also indexed in notifications
+      .withIndex("by_stockId", (q) => q.eq("stockId", id))
       .collect();
     await Promise.all(notifications.map((notif) => ctx.db.delete(notif._id)));
 
@@ -236,7 +237,7 @@ export const endAuctions = internalMutation({
         await ctx.db.patch(stock._id, { auctionStatus: "ended" });
 
         // Notify winner
-        await ctx.db.internal.runMutation(api.notifications.sendNotification, {
+        await ctx.scheduler.runAfter(0, internal.notifications.sendNotification, {
           userId: highestBid.userId,
           type: "won",
           stockId: stock._id,
@@ -251,9 +252,9 @@ export const endAuctions = internalMutation({
           .collect();
 
         for (const bid of otherBids) {
-          await ctx.db.internal.runMutation(api.notifications.sendNotification, {
+          await ctx.scheduler.runAfter(0, internal.notifications.sendNotification, {
             userId: bid.userId,
-            type: "outbid", // Reusing outbid type for lost auctions
+            type: "outbid",
             stockId: stock._id,
             message: `The auction for ${stock.symbol} has ended. You did not win.`, 
           });
@@ -281,18 +282,14 @@ export const endAuctions = internalMutation({
       .collect();
 
     for (const stock of soonEndingAuctions) {
-      // Check if a notification has already been sent for this "auction ending soon" event
-      // This would require a more sophisticated notification system with a "sent" timestamp or similar
-      // For simplicity, we'll send it every minute it's in this window, which might be spammy.
-      // A proper solution would involve a `lastNotificationSentAt` field on the stock or a notification.
       const subscriptions = await ctx.db
         .query("subscriptions")
-        .withIndex("by_userId_stockId", (q) => q.eq("stockId", stock._id))
+        .withIndex("by_stockId", (q) => q.eq("stockId", stock._id))
         .filter((q) => q.eq(q.field("isActive"), true))
         .collect();
 
       for (const subscription of subscriptions) {
-        await ctx.db.internal.runMutation(api.notifications.sendNotification, {
+        await ctx.scheduler.runAfter(0, internal.notifications.sendNotification, {
           userId: subscription.userId,
           type: "auction_ending",
           stockId: stock._id,
