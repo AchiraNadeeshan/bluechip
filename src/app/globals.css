@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 4%; /* #0A0A0A */
+    --foreground: 0 0% 100%; /* #FFFFFF */
+
+    --card: 0 0% 10%; /* #1A1A1A */
+    --card-foreground: 0 0% 100%; /* #FFFFFF */
+
+    --popover: 0 0% 10%; /* #1A1A1A */
+    --popover-foreground: 0 0% 100%; /* #FFFFFF */
+
+    --primary: 33 100% 50%; /* #FF8C00 */
+    --primary-foreground: 0 0% 100%; /* #FFFFFF */
+
+    --secondary: 0 0% 20%; /* #333333 */
+    --secondary-foreground: 0 0% 100%; /* #FFFFFF */
+
+    --muted: 0 0% 20%; /* #333333 */
+    --muted-foreground: 0 0% 80%; /* #CCCCCC */
+
+    --accent: 39 100% 50%; /* #FFA500 */
+    --accent-foreground: 0 0% 100%; /* #FFFFFF */
+
+    --destructive: 0 84.2% 60.2%; /* Keep default for now or define custom */
+    --destructive-foreground: 0 0% 98%; /* Keep default for now or define custom */
+
+    --border: 0 0% 20%; /* #333333 */
+    --input: 0 0% 20%; /* #333333 */
+    --ring: 33 100% 50%; /* #FF8C00 */
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
