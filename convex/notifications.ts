@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { query, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 
 export const list = query({
@@ -26,7 +26,7 @@ export const list = query({
   },
 });
 
-export const sendNotification = mutation({
+export const sendNotification = internalMutation({
   args: {
     userId: v.id("users"),
     type: v.union(

@@ -55,12 +55,16 @@ export const placeBid = mutation({
       // Notify previous highest bidder
       const previousHighestBidder = await ctx.db.get(currentHighestBid.userId);
       if (previousHighestBidder) {
-        await ctx.scheduler.runAfter(0, internal.notifications.sendNotification, {
-          userId: previousHighestBidder._id,
-          type: "outbid",
-          stockId: stock._id,
-          message: `You have been outbid on ${stock.symbol} by $${bidAmount.toFixed(2)}`,
-        });
+        await ctx.scheduler.runAfter(
+          0,
+          internal.notifications.sendNotification,
+          {
+            userId: previousHighestBidder._id,
+            type: "outbid",
+            stockId: stock._id,
+            message: `You have been outbid on ${stock.symbol} by $${bidAmount.toFixed(2)}`,
+          }
+        );
       }
     }
 
@@ -171,7 +175,9 @@ export const cancelBid = mutation({
     const newerBids = await ctx.db
       .query("bids")
       .withIndex("by_stockId_timestamp", (q) =>
-        q.eq("stockId", bidToCancel.stockId).gt("timestamp", bidToCancel.timestamp)
+        q
+          .eq("stockId", bidToCancel.stockId)
+          .gt("timestamp", bidToCancel.timestamp)
       )
       .collect();
 
@@ -238,13 +244,15 @@ export const listByUser = query({
             const stock = await ctx.db.get(bid.stockId);
             return {
               ...bid,
-              stock: stock ? {
-                _id: stock._id,
-                symbol: stock.symbol,
-                companyName: stock.companyName,
-                auctionEndTime: stock.auctionEndTime,
-                auctionStatus: stock.auctionStatus,
-              } : null,
+              stock: stock
+                ? {
+                    _id: stock._id,
+                    symbol: stock.symbol,
+                    companyName: stock.companyName,
+                    auctionEndTime: stock.auctionEndTime,
+                    auctionStatus: stock.auctionStatus,
+                  }
+                : null,
             };
           })
         );
@@ -256,7 +264,15 @@ export const getAdminBidStats = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !(await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email!)).unique())?.isAdmin) {
+    if (
+      !identity ||
+      !(
+        await ctx.db
+          .query("users")
+          .withIndex("by_email", (q) => q.eq("email", identity.email!))
+          .unique()
+      )?.isAdmin
+    ) {
       throw new Error("Unauthorized");
     }
 
